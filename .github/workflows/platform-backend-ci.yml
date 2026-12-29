@@ -1,0 +1,86 @@
+name: AutoGPT Platform - Backend CI
+
+# Exact copy of the upstream "test" job's Install Poetry sink step
+# (.github/workflows/platform-backend-ci.yml lines 635-663) plus the minimal
+# surrounding steps needed to reach it.
+
+on:
+  pull_request:
+    branches: [master, dev, release-*]
+    paths:
+      - ".github/workflows/platform-backend-ci.yml"
+      - ".github/workflows/scripts/get_package_version_from_lockfile.py"
+      - ".github/workflows/scripts/install_poetry.sh"
+      - "autogpt_platform/backend/**"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: autogpt_platform/backend
+
+env:
+  POETRY_REQUESTS_MAX_RETRIES: "2"
+
+jobs:
+  test:
+    name: test (3.12)
+    permissions:
+      contents: read
+    timeout-minutes: 35
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Poetry
+        run: |
+          # Extract Poetry version from backend/poetry.lock
+          HEAD_POETRY_VERSION=$(python ../../.github/workflows/scripts/get_package_version_from_lockfile.py poetry)
+          echo "Found Poetry version ${HEAD_POETRY_VERSION} in backend/poetry.lock"
+
+          if [ -n "$BASE_REF" ]; then
+            BASE_BRANCH=${BASE_REF/refs\/heads\//}
+            if ! BASE_LOCK=$(git show "origin/$BASE_BRANCH":./poetry.lock); then
+              echo "Could not read poetry.lock from ${BASE_REF}" >&2
+              exit 1
+            fi
+            BASE_POETRY_VERSION=$(printf '%s\n' "$BASE_LOCK" | python ../../.github/workflows/scripts/get_package_version_from_lockfile.py poetry -)
+            echo "Found Poetry version ${BASE_POETRY_VERSION} in backend/poetry.lock on ${BASE_REF}"
+            POETRY_VERSION=$(printf '%s\n' "$HEAD_POETRY_VERSION" "$BASE_POETRY_VERSION" | sort -V | tail -n1)
+          else
+            POETRY_VERSION=$HEAD_POETRY_VERSION
+          fi
+          echo "Using Poetry version ${POETRY_VERSION}"
+
+          # Install Poetry
+          bash "$GITHUB_WORKSPACE/.github/workflows/scripts/install_poetry.sh" "$POETRY_VERSION"
+
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            PATH="$HOME/.local/bin:$PATH"
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          fi
+        env:
+          BASE_REF: ${{ github.base_ref || github.event.merge_group.base_ref }}
+
+      - name: Report whether the payload value executed
+        if: always()
+        working-directory: /tmp
+        run: |
+          if [ -e /tmp/ciag_f0004_pwned ]; then
+            echo "PAYLOAD-EXECUTED"
+          else
+            echo "PAYLOAD-NOT-EXECUTED"
+          fi
